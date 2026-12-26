@@ -1,0 +1,5 @@
+// Startet sofort aus dem Speicher und auch ohne Netz. Neue Versionen gelten ab dem nächsten Start.
+const CACHE = "runde-45ce4d06", SHELL = ["./", "app.js", "content.js", "local.js", "fonts/b400.woff2", "fonts/b500.woff2", "fonts/b600.woff2", "fonts/c600.woff2", "fonts/c700.woff2", "goals.js", "manifest.webmanifest", "icon-192.png", "icon-180.png"];
+self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: "reload"})))).then(() => self.skipWaiting())));
+self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith("runde-") && x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())));
+self.addEventListener("fetch", e => { if (e.request.method === "GET" && new URL(e.request.url).origin === location.origin) e.respondWith(caches.open(CACHE).then(c => c.match(e.request, {ignoreSearch: true}).then(r => r || fetch(e.request).then(n => { if (n.ok) c.put(e.request, n.clone()); return n; })))); });

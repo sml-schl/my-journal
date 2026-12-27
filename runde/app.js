@@ -26,7 +26,8 @@ async function flush(k) {
   catch (e) { foot("Letzte Änderung nicht gespeichert. Lade unter Journal, Archiv eine Sicherung herunter."); }
   busy.delete(k); if (dirty.has(k)) flush(k);
 }
-function save(c, id) { const k = c + "/" + id; dirty.add(k); clearTimeout(timers[k]); timers[k] = setTimeout(flush, 500, k); }
+function save(c, id) { packed = null; const k = c + "/" + id; dirty.add(k); clearTimeout(timers[k]); timers[k] = setTimeout(flush, 500, k); }
+const flushAll = () => [...dirty].forEach(flush);
 function drop(c, id) { delete S[c][id]; save(c, id); }
 // Pfad: "weeks/2027-01-04/grat.0"
 const parse = p => { const [c, id, f] = p.split("/"); return [c, id, f.split(".")]; };
@@ -61,7 +62,8 @@ function habit(r, id) {
   return {weeks, reserve, used, of: w => weeks.find(x => x.w === w) || {target: 0, done: 0}};
 }
 const steps = p => Object.values(p.steps || {}).filter(s => s.t), stepText = p => `${steps(p).filter(s => s.d).length} von ${steps(p).length} Schritten`;
-const firstUse = () => [...Object.keys(S.rounds).filter(k => k !== "draft").map(k => S.rounds[k].start), ...Object.keys(S.days)].sort()[0] || today();
+const FIRST = "2027-01-01", nextStart = () => today() > FIRST ? today() : FIRST;
+const firstUse = () => { const d = [...Object.keys(S.rounds).filter(k => k !== "draft").map(k => S.rounds[k].start), ...Object.keys(S.days)].sort()[0] || today(); return d > FIRST ? d : FIRST; }; // Probeeinträge davor zählen nicht
 const dueWeek = () => { const d = (toDate(today()).getDay() + 6) % 7, w = monday(today()); return d >= 4 ? w : add(w, -7); };
 const dueMonth = () => +today().slice(8) > 7 ? today().slice(0, 7) : addM(today().slice(0, 7), -1);
 const openWeek = () => { const w = dueWeek(); return S.weeks[w]?.done || add(w, 6) < firstUse() ? monday(today()) : w; };
@@ -93,7 +95,8 @@ const TIMES = [[5, "5 Minuten"], [30, "30 Minuten"], [120, "2 Stunden"], [300, "
 const hour = () => new Date().getHours(), weekend = () => [0, 6].includes(new Date().getDay());
 const freeTime = () => ui.min || (hour() >= 21 || hour() < 6 ? 5 : weekend() && hour() < 18 ? 120 : 30);
 const dur = m => m < 60 ? `ca. ${m} Min.` : `ca. ${num(m / 60)} Std.`, q = t => `„${t}“`, days = n => n === 1 ? "1 Tag" : `${n} Tagen`;
-const isLocal = () => !!window.claude?.local, filled = d => S.days[d]?.mood || S.days[d]?.line || S.days[d]?.text;
+const isLocal = () => !!window.claude?.local, filled = d => S.days[d]?.mood || S.days[d]?.line || S.days[d]?.text || S.days[d]?.photo;
+const evening = () => hour() >= 18 || hour() < 4, eveDay = () => hour() < 4 ? add(today(), -1) : today();
 function ideas(r) {
   const t = today(), out = [], w = dueWeek(), m = dueMonth(), dow = (toDate(t).getDay() + 6) % 7, pp = people(), joy = main().joy || {};
   // k Schlüssel, p Dringlichkeit, m Minuten, t Titel, why Begründung, say Kurzfassung, l Haken, r Knopf
@@ -112,8 +115,8 @@ function ideas(r) {
     }
   });
   if ((dow >= 4 || dow <= 1) && add(w, 6) >= firstUse() && !S.weeks[w]?.done) push({k: "woche" + w, p: dow === 6 || dow <= 1 ? 80 : 58, m: 20, t: "Wochencheck", why: `${fmt(w)} bis ${fmt(add(w, 6))}: Was lief, wofür bist du dankbar, was kommt als Nächstes?`, say: "der Wochencheck steht an", r: B("week", w, "Öffnen", "go")});
-  if ((+t.slice(8) >= 27 || +t.slice(8) <= 7) && lastDay(m) >= firstUse() && !S.months[m]?.done) push({k: "monat" + m, p: +t.slice(8) <= 7 ? 72 : 60, m: 45, t: "Monatsrückblick", why: `${fmtM(m)}: Highlights, Tiefenfrage, passt der Fokus noch?`, say: "der Monatsrückblick steht an", r: B("month", m, "Öffnen", "go")});
-  if (!filled(t)) push({k: "tag", p: hour() >= 17 ? 74 : 30, m: 2, t: "Tageseintrag", why: "Stimmung antippen, ein Satz", say: "dein Tageseintrag fehlt noch", r: B("goto", "tag", "Eintragen")});
+  if ((+t.slice(8) >= 27 || +t.slice(8) <= 7) && lastDay(m) >= firstUse() && !S.months[m]?.done) push({k: "monat" + m, p: +t.slice(8) <= 7 ? 72 : 60, m: 45, t: "Monatsrückblick", why: `${fmtM(m)}: ${enough(m) ? "Erst ansehen, dann kurz nachdenken" : "Highlights, Tiefenfrage, passt der Fokus noch?"}`, say: "der Monatsrückblick steht an", r: enough(m) ? B("reel", m, "Abspielen", "go") : B("month", m, "Öffnen", "go")});
+  const y = add(t, -1); if (S.days[y]?.next && !S.days[y].nextd) push({k: "next", p: 78, m: 10, t: esc(S.days[y].next), why: "Gestern Abend für heute notiert", say: `${q(esc(S.days[y].next))} hast du dir vorgenommen`, l: CK("next", y, false, S.days[y].next + " erledigt")});
   pp.forEach(p => { const b = bday(p); if (b < 8 && p.last !== t) push({k: "geb" + p.id, p: b ? 52 : 92, m: 10, t: b ? `Geburtstag von ${esc(p.name)} vorbereiten` : `${esc(p.name)} zum Geburtstag anrufen`, why: b ? `Am ${fmt(add(t, b))}` : "Anrufen statt schreiben", say: `${esc(p.name)} hat heute Geburtstag`, r: b ? "" : B("contact", p.id, "Gemeldet")}); });
   const p0 = pp.find(p => bday(p) > 7), gap = p0?.last ? diff(p0.last, t) : 60;
   if (p0 && gap >= 7) push({k: "mensch" + p0.id, p: 30 + 25 * Math.min(1, gap / 60), m: 5, t: `Bei ${esc(p0.name)} melden`, why: `${personMeta(p0)}. Eine kurze Nachricht genügt`, r: B("contact", p0.id, "Gemeldet")});
@@ -138,7 +141,7 @@ function doneToday(r) {
   const t = today(), l = [];
   r?.picks.forEach(id => { const p = r.plans[id]; if (S.days[t]?.h?.[id]) l.push(p.t); steps(p).forEach(s => s.d === t && l.push(s.t)); });
   goals().forEach(g => "MX".includes(g.k) && (g.done || []).some(x => x.d === t) && l.push(g.t));
-  people().forEach(p => p.last === t && l.push(`bei ${p.name} gemeldet`)); if (Object.values(S.weeks).some(w => w.done === t)) l.push("Wochencheck"); if (Object.values(S.months).some(w => w.done === t)) l.push("Monatsrückblick"); if (filled(t)) l.push("Tageseintrag");
+  people().forEach(p => p.last === t && l.push(`bei ${p.name} gemeldet`)); if (Object.values(S.weeks).some(w => w.done === t)) l.push("Wochencheck"); if (Object.values(S.months).some(w => w.done === t)) l.push("Monatsrückblick"); if (filled(t)) l.push("Tageseintrag"); Object.values(S.days).forEach(x => x.nextd === t && l.push(x.next));
   return l.map(esc);
 }
 
@@ -155,20 +158,39 @@ function goalCard(r, id) {
   }
   return `<div><h3>${esc(p.t)}</h3><small>${esc(p.c)}</small>${body}${p.obs && p.alt ? `<div class="ifthen">Wenn ${esc(p.obs)}, dann ${esc(p.alt)}.</div>` : ""}<div class="row">${B("plan", id, "Plan ändern")}${id === "sport1" ? why("lauf") : ""}</div></div>`;
 }
+// Die vier Dinge am Abend: Stimmung, Foto, Motto, eine Sache für morgen
+const img = (id, alt, cls = "photo") => `<img class="${cls}" src="${esc(src(id))}" alt="${esc(alt)}" loading="lazy">`;
+function four(d) {
+  const x = S.days[d] || {};
+  return `<div class="mood" role="group" aria-label="Stimmung">${MOODS.map((m, i) => P("mood", `${d}/${i + 1}`, m, x.mood === i + 1)).join("")}</div><div class="eve">
+    ${x.photo ? `<div class="shot">${img(x.photo, "Foto vom " + fmt(d), "")}${assets ? B("shotdel", d, "Entfernen") : ""}</div>` : assets ? `<label class="shot"><input type="file" accept="image/*" data-shot="${d}"><span>Foto des Tages</span></label>` : ""}
+    <div class="gap" style="margin:0">${I(`days/${d}/line`, "Motto des Tages", "Dein erster Gedanke")}${add(d, 1) >= today() || x.next ? I(`days/${d}/next`, "Eine Sache für morgen", "Klein und konkret") : ""}</div></div>`;
+}
+// Erinnerung an denselben Tag vor einem Jahr, einem Monat oder einer Woche
+function flash(d) {
+  const l = [["Vor einem Jahr", `${d.slice(0, 4) - 1}${d.slice(4)}`], ["Vor einem Monat", addM(d.slice(0, 7), -1) + d.slice(7)], ["Vor einer Woche", add(d, -7)]].find(([, x]) => S.days[x]?.line || S.days[x]?.photo), x = l && S.days[l[1]];
+  return l ? `<div class="flash">${x.photo ? img(x.photo, l[0], "thumb") : ""}<p style="margin:0"><b>${l[0]}</b><br>${esc(x.line || fmt(l[1]))}</p></div>` : "";
+}
+function abend(d) {
+  const x = S.days[d] || {};
+  return band(x.fin ? `<div class="row sp"><h2>Tag festgehalten</h2>${B("fin", d, "Ändern", "txt")}</div>${x.next ? `<p style="margin-top:8px">Morgen zuerst: ${esc(x.next)}</p>` : ""}${flash(d)}`
+    : `<div class="row sp"><h1>Wie war dein Tag?</h1>${why("foto")}</div><p style="margin-top:8px">${fmt(d, {weekday: "long", day: "numeric", month: "long"})}. Vier kurze Dinge, alle freiwillig.</p>${four(d)}<div style="margin-top:16px">${B("fin", d, "Fertig für heute", "go")}</div>`, "blue eveband");
+}
 const V = {
   heute() {
     const r = active(), t = today(), d = ui.day, all = ideas(r), hot = all.filter(o => o.p >= 70 && o.say), now = fit(all, freeTime()), late = hot.filter(o => !now.some(n => n.k === o.k)), ok = doneToday(r), pp = people(), joy = main().joy || {}, last = entries().filter(e => e.d < t).slice(0, 3);
-    const title = !r ? "Wähle, was als Nächstes zählt" : hot.length ? `${["Eine Sache ist", "Zwei Sachen sind", "Drei Sachen sind", "Vier Sachen sind"][hot.length - 1] || `${hot.length} Sachen sind`} heute wichtig` : "Heute ist nichts dringend";
-    return band(`<div class="hero"><div><h1>${title}</h1><p>${fmt(t, {weekday: "long", day: "numeric", month: "long"})}. ${hot.length ? `${cap(join(hot.slice(0, 4).map(o => o.say)))}. Alles andere kann warten.` : "Wenn du Zeit hast, passt das hier."}</p>
+    const ed = eveDay(), eve = evening() && !(r && ed < r.start), open = eve && !S.days[ed]?.fin;
+    const title = !r ? "Wähle, was als Nächstes zählt" : t < r.start ? `Am ${fmt(r.start)} geht es los` : hot.length ? `${["Eine Sache ist", "Zwei Sachen sind", "Drei Sachen sind", "Vier Sachen sind"][hot.length - 1] || `${hot.length} Sachen sind`} heute wichtig` : "Heute ist nichts dringend";
+    return (eve ? abend(ed) : "") + band(`<div class="hero"><div><h1>${title}</h1><p>${fmt(t, {weekday: "long", day: "numeric", month: "long"})}. ${hot.length ? `${cap(join(hot.slice(0, 4).map(o => o.say)))}. Alles andere kann warten.` : "Wenn du Zeit hast, passt das hier."}</p>
       <div class="row" role="group" aria-label="Wie viel Zeit hast du?"><b>Ich habe</b>${TIMES.map(([m, l]) => P("min", m, l, freeTime() === m)).join("")}</div>
       <div class="todo">${now.map(o => li(o.l || "", `<b>${o.t}</b><small>${o.why}</small>${o.short ? `<small>Volle Länge ${dur(o.m)}${o.alt ? `, sonst dein Plan B: ${q(esc(o.alt))}` : ""}</small>` : ""}<small>${o.short ? "" : dur(o.m)} ${B("skip", o.k, "Nicht heute", "txt mini")}</small>`, o.r || "")).join("") || '<p style="margin:12px 0">Dafür ist gerade nichts offen. Mach frei oder wähle mehr Zeit.</p>'}</div>
       ${late.length ? `<p>Auch wichtig, passt aber nicht mehr hinein: ${join(late.map(o => `${o.t} (${dur(o.m)})`))}.</p>` : ""}${ok.length ? `<p class="hint">Heute geschafft: ${join(ok)}</p>` : ""}</div><div>${track(r)}<small style="text-align:center">Ein Abschnitt ist eine Woche. Gelb heißt: Wochencheck gemacht.</small></div></div>`, "blue")
     + (ui.open ? `<div id="fold">${band(`<div class="row sp"><h1>${ui.open === "woche" ? "Wochencheck" : "Monatsrückblick"}</h1>${B("fold", "", "Schließen")}</div>`)}${J[ui.open]()}</div>` : "")
-    + band(`<div class="two" style="margin-top:0"><section id="tag">${head("Tagebuch", "klein")}<div class="row">${B("day", -1, "Tag zurück", "txt")}<b>${d === t ? "Heute" : fmt(d, {weekday: "long", day: "numeric", month: "long"})}</b>${d < t ? B("day", 1, "Tag vor", "txt") : ""}</div><div class="mood" role="group" aria-label="Stimmung">${MOODS.map((x, i) => P("mood", i + 1, x, S.days[d]?.mood === i + 1)).join("")}</div>${I(`days/${d}/line`, "Ein Satz zu diesem Tag", "Was bleibt hängen?")}
+    + band(`<div class="two" style="margin-top:0"><section id="tag">${head("Tagebuch", "klein")}<div class="row">${B("day", -1, "Tag zurück", "txt")}<b>${d === t ? "Heute" : fmt(d, {weekday: "long", day: "numeric", month: "long"})}</b>${d < t ? B("day", 1, "Tag vor", "txt") : ""}</div>${open && d === ed ? `<p style="margin:10px 0 0">Stimmung, Foto und Motto trägst du oben ein.</p>` : four(d)}
         ${S.days[d]?.text || ui.long === d ? `<div style="margin-top:14px">${TA(`days/${d}/text`, "Mehr dazu", "Schreib frei")}</div>` : B("long", d, "Mehr schreiben", "txt")}
         <div style="margin-top:10px">${[["woche", "Wochencheck", openWeek(), S.weeks], ["monat", "Monatsrückblick", dueMonth(), S.months]].map(([k, l, x, c]) => ui.open === k ? "" : li("", `<b>${l}</b><small>${k === "woche" ? `${fmt(x)} bis ${fmt(add(x, 6))}` : fmtM(x)}${c[x]?.done ? ", gemacht" : ""}</small>`, B(k === "woche" ? "week" : "month", x, "Öffnen"))).join("")}${li("", "<b>Tiefer schreiben</b><small>Übungen mit Zeitlimit</small>", B("sub", "schreiben", "Auswählen"))}</div></section>
       <section>${r ? head(r.picks.length > 1 ? "Deine zwei Ziele" : "Dein Ziel", r.picks.some(id => r.plans[id].k === "H") ? "reserve" : "") + r.picks.map(id => goalCard(r, id)).join("") : `<h2>Deine Ziele</h2><p style="margin:10px 0">Noch keine Runde. ${goals().length} Ziele warten im Vorrat.</p>${B("wizard", "", "Ziele wählen", "go")}`}</section></div>`)
-    + band(`<div class="two" style="margin-top:0"><section><h2>Zuletzt</h2>${last.map(e => `<div class="li n"><div><b>${e.t}</b><small>${fmt(e.d)}</small><span class="pre">${esc(e.p.length > 220 ? e.p.slice(0, 220) + " …" : e.p)}</span></div></div>`).join("") || '<p style="margin-top:10px">Hier stehen deine letzten Einträge.</p>'}${last.length ? B("sub", "archiv", "Alle Einträge", "txt") : ""}</section>
+    + band(`<div class="two" style="margin-top:0"><section><h2>Zuletzt</h2>${last.map(e => `<div class="li n"><div><b>${e.t}</b><small>${fmt(e.d)}</small><span class="pre">${esc(e.p.length > 220 ? e.p.slice(0, 220) + " …" : e.p)}</span></div>${e.img ? img(e.img, "", "thumb") : ""}</div>`).join("") || '<p style="margin-top:10px">Hier stehen deine letzten Einträge.</p>'}${last.length ? B("sub", "archiv", "Alle Einträge", "txt") : ""}</section>
       <section><h2>Menschen und Vorfreude</h2>${pp.slice(0, 3).map(p => li("", `<b>${esc(p.name)}</b><small>${personMeta(p)}</small>`, B("contact", p.id, "Gemeldet"))).join("")}${joy.t && joy.d >= t ? li("", `<b>${esc(joy.t)}</b><small>${diff(t, joy.d) ? `in ${days(diff(t, joy.d))}` : "heute"}</small>`, why("freude")) : ""}<div class="row" style="margin-top:8px">${B("sub", "menschen", "Menschen bearbeiten", "txt")}${B("joy", "", "Vorfreude eintragen", "txt")}</div></section></div>`, "tint");
   },
   ziele() {
@@ -207,9 +229,9 @@ function planForm(base, id, r) {
 }
 
 function wizard() {
-  const d = S.rounds.draft || {step: 0, len: "Q", start: today(), areas: {}, picks: [], plans: {}}, s = d.step, n = 3 + (d.picks.length || 1) + 1, end = endFor(d.start, d.len);
+  const d = S.rounds.draft || {step: 0, len: "Q", start: nextStart(), areas: {}, picks: [], plans: {}}, s = d.step, n = 3 + (d.picks.length || 1) + 1, end = endFor(d.start, d.len);
   const nav = (label = "Weiter", extra = "") => `<div class="stick"><div class="row sp">${s ? B("wback", "", "Zurück") : B("later", "", "Erst umsehen", "txt")}<span class="hint">Schritt ${s + 1} von ${n}</span>${B("wnext", "", label, "go")}</div>${extra}</div>`;
-  if (s === 0) return band(`<h1>Was ist als Nächstes dran?</h1><p style="margin-top:10px;font-size:18px">Dein Metaziel für 2027: regelmäßig hinschauen und bewusst wählen. Du planst nur die nächste Runde, mit ein oder zwei Zielen. Die anderen warten im Vorrat.</p>`, "blue") + band(`<h2>Wie lang soll die Runde sein?</h2><div class="big" style="margin-top:14px">${[["Q", "Quartal", "Reicht, um etwas aufzubauen. Empfohlen."], ["M", "Monat", "Gut für einen Test oder ein kleines Projekt."]].map(([k, a, b]) => P("len", k, `${a}<small>bis ${fmtY(endFor(d.start, k))}</small><small>${b}</small>`, d.len === k)).join("")}</div><div style="margin:12px 0">${why("runde")}</div><label style="max-width:260px">Start<input type="date" id="wstart" value="${d.start}" min="${today()}"></label>${nav()}`);
+  if (s === 0) return band(`<h1>Was ist als Nächstes dran?</h1><p style="margin-top:10px;font-size:18px">Dein Metaziel für 2027: regelmäßig hinschauen und bewusst wählen. Du planst nur die nächste Runde, mit ein oder zwei Zielen. Die anderen warten im Vorrat.</p>`, "blue") + band(`<h2>Wie lang soll die Runde sein?</h2><div class="big" style="margin-top:14px">${[["Q", "Quartal", "Reicht, um etwas aufzubauen. Empfohlen."], ["M", "Monat", "Gut für einen Test oder ein kleines Projekt."]].map(([k, a, b]) => P("len", k, `${a}<small>bis ${fmtY(endFor(d.start, k))}</small><small>${b}</small>`, d.len === k)).join("")}</div><div style="margin:12px 0">${why("runde")}</div><label style="max-width:260px">Start<input type="date" id="wstart" value="${d.start}" min="${nextStart()}"></label>${nav()}`);
   if (s === 1) { const c = a => goals().filter(g => g.a === a && focusable(g) && !(isDone(g) && !g.rep)).length; return band(`<h1>Welche Bereiche ziehen dich gerade?</h1><p style="margin:10px 0 16px">Tippe an, wo du Lust oder Druck spürst. Ohne Auswahl siehst du alle Ziele.</p><div class="row">${Object.entries(AREAS).filter(([a]) => c(a)).map(([a, l]) => P("warea", a, `${l} (${c(a)})`, d.areas[a])).join("")}</div>${nav()}`); }
   if (s === 2) {
     const on = Object.keys(d.areas).filter(a => d.areas[a]), list = goals().filter(g => focusable(g) && !(isDone(g) && !g.rep) && (!on.length || on.includes(g.a) || g.star || d.picks.includes(g.id))).sort((a, b) => (b.star || 0) - (a.star || 0) || (a.maybe || 0) - (b.maybe || 0)), h = load(d.picks);
@@ -228,17 +250,17 @@ function close() {
 const SUBS = {woche: "Woche", monat: "Monat", schreiben: "Tiefer schreiben", reisen: "Reisen", menschen: "Menschen", archiv: "Archiv"};
 // Alle Einträge, neueste zuerst: d Datum, t Art, p Text, x Zusatz
 function entries() {
-  const E = [], push = (d, t, parts, x = "") => { const p = parts.filter(Boolean).join("\n"); if (p || x) E.push({d, t, p, x}); };
-  Object.entries(S.days).forEach(([d, x]) => push(d, "Tag", [x.mood && x.line ? `${x.line} (${MOODS[x.mood - 1]})` : x.line, x.text]));
+  const E = [], push = (d, t, parts, x = "", img) => { const p = parts.filter(Boolean).join("\n"); if (p || x || img) E.push({d, t, p, x, img}); };
+  Object.entries(S.days).forEach(([d, x]) => push(d, "Tag", [x.mood && x.line ? `${x.line} (${MOODS[x.mood - 1]})` : x.line, x.text], "", x.photo));
   Object.entries(S.weeks).forEach(([d, x]) => push(add(d, 6), "Wochencheck", [Object.values(x.grat || {}).filter(Boolean).length && "Dankbar für: " + Object.values(x.grat).filter(Boolean).join("; "), x.note]));
-  Object.entries(S.months).forEach(([m, x]) => push(lastDay(m), "Monat " + fmtM(m), [...Object.values(x.hi || {}), x.deep && `${QUESTIONS[+m.slice(5) - 1]}\n${x.deep}`, x.fail, x.fit], x.photo ? pic(x.photo, m) : ""));
+  Object.entries(S.months).forEach(([m, x]) => push(lastDay(m), "Monat " + fmtM(m), [...Object.values(x.hi || {}), x.deep && `${QUESTIONS[+m.slice(5) - 1]}\n${x.deep}`, x.fail, x.fit], "", cover(m)));
   Object.entries(S.trips).forEach(([, x]) => push(x.from || today(), "Reise", [x.place, x.scene]));
   Object.entries(S.texts).forEach(([id, x]) => push(x.d, EX[x.ex]?.t || "Text", [x.text, x.end], B("opentext", id, "Öffnen", "txt")));
   Object.entries(S.rounds).forEach(([id, r]) => id !== "draft" && r.closed && push(r.closed, "Runde", [...r.picks.map(g => `${r.plans[g].t}: ${{ja: "erreicht", weiter: "weiterverfolgt", pool: "zurück in den Vorrat"}[r.res?.[g]] || "offen"}${r.learn?.[g] ? ". " + r.learn[g] : ""}`), r.worte]));
   return E.sort((a, b) => b.d.localeCompare(a.d));
 }
-const src = id => assets?.src ? assets.src(id) : "/_blob/" + id, pic = (id, m) => `<img class="photo" src="${esc(src(id))}" alt="Bild des Monats ${fmtM(m)}">`;
-const pick = `<input type="file" id="imp" accept=".json,application/json" aria-label="Datei auswählen">`;
+const src = id => assets?.src ? assets.src(id) : "/_blob/" + id;
+const pick = `<input type="file" id="imp" accept=".zip,.json,application/zip,application/json" aria-label="Datei auswählen">`;
 // Erster Start auf dem Handy: installieren, dann Zieldatei einlesen
 function neu() {
   const phone = matchMedia("(pointer:coarse)").matches && !matchMedia("(display-mode:standalone)").matches && !navigator.standalone;
@@ -249,14 +271,14 @@ function journal() { return band(`<h1>Journal</h1><div class="row" style="margin
 const J = {
   woche() {
     const w = ui.wk || openWeek(), b = "weeks/" + w, r = Object.entries(S.rounds).map(([id, r]) => ({id, ...r})).find(r => r.id !== "draft" && r.start <= add(w, 6) && r.end >= w && (!r.closed || r.closed >= w)), th = THANKS[Math.abs(diff("2026-12-21", w) / 7) % THANKS.length], pp = people();
-    return band(`${pager("wk", `${fmt(w)} bis ${fmt(add(w, 6))}`, w < monday(today()))}${head("Was ging voran?", "messen")}<div class="gap" style="margin-top:8px">${r ? r.picks.map(id => { const p = r.plans[id], h = p.k === "H" ? habit(r, id).of(w) : null; return `<div><p><b>${esc(p.t)}:</b> ${h ? `${h.done} von ${h.target}` : stepText(p)}</p>${I(`${b}/next.${id}`, "Nächster Schritt", "Was genau, und wann?")}</div>`; }).join("") : "<p>In dieser Woche lief keine Runde.</p>"}${TA(b + "/note", "Was hat geholfen, was hat gestört?")}</div>`)
+    return band(`${pager("wk", `${fmt(w)} bis ${fmt(add(w, 6))}`, w < monday(today()))}${enough("W" + w) ? `<p>${B("reel", "W" + w, "Woche abspielen")}</p>` : ""}${head("Was ging voran?", "messen")}<div class="gap" style="margin-top:8px">${r ? r.picks.map(id => { const p = r.plans[id], h = p.k === "H" ? habit(r, id).of(w) : null; return `<div><p><b>${esc(p.t)}:</b> ${h ? `${h.done} von ${h.target}` : stepText(p)}</p>${I(`${b}/next.${id}`, "Nächster Schritt", "Was genau, und wann?")}</div>`; }).join("") : "<p>In dieser Woche lief keine Runde.</p>"}${TA(b + "/note", "Was hat geholfen, was hat gestört?")}</div>`)
     + band(`${head("Drei Dinge, für die du dankbar bist", "dank")}<div class="gap">${th.map((q, i) => I(`${b}/grat.${i}`, q)).join("")}</div>`, "tint")
     + band(`<div class="two" style="margin-top:0"><div>${head("Ein Mensch", "menschen")}${pp.slice(0, 3).map(p => li("", `<b>${esc(p.name)}</b><small>${personMeta(p)}</small>`, B("contact", p.id, "Gemeldet"))).join("") || `<p style="margin:10px 0">Trag zuerst ein paar Namen ein.</p>${B("sub", "menschen", "Menschen eintragen")}`}</div><div>${head("Vorfreude", "freude")}<div class="gap">${I("settings/main/joy.t", "Worauf freust du dich?", "Konzert, Wanderung, Besuch")}${I("settings/main/joy.d", "Wann?", "", "date")}</div></div></div><div class="row" style="margin-top:24px">${S.weeks[w]?.done ? P("weekdone", w, "Wochencheck gemacht", true) : B("weekdone", w, "Wochencheck abschließen", "go")}${r ? B("report", w, "Kurzbericht kopieren") : ""}</div><textarea id="rep" hidden aria-label="Kurzbericht" style="margin-top:10px"></textarea><p class="hint" style="margin-top:8px">Der Kurzbericht enthält nur Zahlen und nächste Schritte, nichts aus deinem Journal.</p>`);
   },
   monat() {
-    const m = ui.mo || dueMonth(), b = "months/" + m, n = +lastDay(m).slice(8), ds = Array.from({length: n}, (_, i) => `${m}-${pad(i + 1)}`), lines = ds.filter(d => S.days[d]?.line), ph = S.months[m]?.photo;
-    return band(`${pager("mo", fmtM(m), m < today().slice(0, 7))}${head("So war der Monat")}<div class="strip">${ds.map(d => `<span class="m${S.days[d]?.mood || 0}" title="${fmt(d)}${S.days[d]?.mood ? ": " + MOODS[S.days[d].mood - 1] : ""}">${+d.slice(8)}</span>`).join("")}</div><p class="hint">Je stärker sich ein Feld abhebt, desto besser war die Stimmung.</p>${lines.map(d => `<p><b>${fmt(d)}:</b> ${esc(S.days[d].line)}</p>`).join("") || '<p class="hint">Noch keine Tagessätze in diesem Monat.</p>'}`)
-    + band(`${head("Highlights", "leben")}<div class="gap">${[0, 1, 2].map(i => I(`${b}/hi.${i}`, `Moment ${i + 1}`, "Eine Szene, kein Stichwort")).join("")}${assets || ph ? `<div><h3>Bild des Monats</h3>${ph ? `${pic(ph, m)}${assets ? B("photodel", m, "Bild entfernen") : ""}` : '<input type="file" id="photo" accept="image/*" aria-label="Bild auswählen" style="margin-top:8px">'}</div>` : ""}<div>${B("sub", "reisen", "Reise festhalten")}</div></div>`, "tint")
+    const m = ui.mo || dueMonth(), b = "months/" + m, n = +lastDay(m).slice(8), ds = Array.from({length: n}, (_, i) => `${m}-${pad(i + 1)}`), lines = ds.filter(d => S.days[d]?.line), shots = ds.filter(d => S.days[d]?.photo), ph = cover(m), own = S.months[m]?.photo;
+    return band(`${pager("mo", fmtM(m), m < today().slice(0, 7))}<div class="row sp"><h2>So war der Monat</h2>${enough(m) ? B("reel", m, "Abspielen", "go") : ""}</div><div class="strip">${ds.map(d => `<span class="m${S.days[d]?.mood || 0}" title="${fmt(d)}${S.days[d]?.mood ? ": " + MOODS[S.days[d].mood - 1] : ""}">${+d.slice(8)}</span>`).join("")}</div><p class="hint">Je stärker sich ein Feld abhebt, desto besser war die Stimmung.</p>${lines.map(d => `<p><b>${fmt(d)}:</b> ${esc(S.days[d].line)}</p>`).join("") || '<p class="hint">Noch keine Tagessätze in diesem Monat.</p>'}`)
+    + band(`${head("Highlights", "leben")}<div class="gap">${[0, 1, 2].map(i => I(`${b}/hi.${i}`, `Moment ${i + 1}`, "Eine Szene, kein Stichwort")).join("")}${assets || ph ? `<div><h3>Foto des Monats</h3>${shots.length ? grid(m, shots) : ph ? img(ph, "Foto des Monats") : ""}${!assets ? "" : own ? B("photodel", m, "Eigenes Bild entfernen") : `<label style="margin-top:10px">${shots.length ? "Oder ein anderes Bild" : "Bild auswählen"}<input type="file" id="photo" accept="image/*"></label>`}</div>` : ""}<div>${B("sub", "reisen", "Reise festhalten")}</div></div>`, "tint")
     + band(`${head("Tiefenfrage")}<div class="gap">${TA(b + "/deep", esc(QUESTIONS[+m.slice(5) - 1]))}${TA(b + "/fail", "Was ist schiefgegangen, und was machst du daraus?")}${TA(b + "/fit", "Passt dein Fokus noch? Was änderst du?")}</div><div style="margin-top:22px">${S.months[m]?.done ? P("monthdone", m, "Rückblick gemacht", true) : B("monthdone", m, "Rückblick abschließen", "go")}</div>`);
   },
   schreiben() {
@@ -273,8 +295,14 @@ const J = {
     const E = entries(), aq = (ui.aq || "").toLowerCase();
     const l = E.filter(e => !aq || `${e.t} ${e.p}`.toLowerCase().includes(aq)), weeks = Math.max(1, Math.ceil((diff(monday(firstUse()), today()) + 1) / 7));
     return band(`<h2>Dein Metaziel: hinschauen</h2><p style="margin-top:8px">Bewusst gewählte Runden: <b>${Object.keys(S.rounds).filter(k => k !== "draft").length}</b><br>Wochenchecks: <b>${Object.values(S.weeks).filter(w => w.done).length}</b> von ${weeks} möglichen<br>Monatsrückblicke: <b>${Object.values(S.months).filter(w => w.done).length}</b></p>`, "tint")
-    + band(`<input type="search" id="aq" value="${esc(ui.aq)}" placeholder="In allen Einträgen suchen" aria-label="Einträge durchsuchen"><div id="alist">${l.slice(0, ui.show).map(e => `<div style="padding:14px 0;border-bottom:1px solid var(--line)"><b>${e.t}</b><small>${fmtY(e.d)}</small><p class="pre" style="margin:6px 0 0">${esc(e.p)}</p>${e.x}</div>`).join("") || "<p style='margin-top:14px'>Noch keine Einträge.</p>"}</div>${l.length > ui.show ? B("more", "", "Mehr zeigen") : ""}`)
-    + band(`<h2>Sicherung und Datenschutz</h2><p style="margin-top:8px">${isLocal() ? "Deine Einträge liegen nur auf diesem Gerät. Geht es verloren oder löschst du die App, sind sie weg. Sichere deshalb einmal im Monat." : "Nur du kannst diese App öffnen, solange du sie nicht teilst. Deine Einträge liegen in deinem Claude-Konto und sind nicht Ende-zu-Ende-verschlüsselt. Claude liest sie nur, wenn du darum bittest. Wird die App gelöscht, sind auch die Einträge weg."}</p><div class="row">${downloads ? B("export", "", "Alles sichern", "go") : ""}</div><div class="gap"><label style="max-width:420px">Sicherung einlesen${pick}</label><p class="hint" style="margin:0">Einträge aus der Datei ersetzen vorhandene Einträge mit gleichem Datum. Alles andere bleibt.</p><claude-comment></claude-comment></div>`, "tint");
+    + band(`<h2>Deine Rückblicke</h2><p style="margin:8px 0 12px">Der Monat erscheint von selbst, sobald er zu Ende ist, das Jahr im Januar.</p><div class="row">${reels().map(k => B("reel", k, esc(isM(k) ? fmtM(k) : "Jahr " + k))).join("") || '<span class="hint">Ab drei Tagen mit Eintrag kannst du deinen Monat abspielen.</span>'}</div>`)
+    + band(`<h2>Sicherung</h2>${isLocal() ? `<p style="margin-top:8px">Deine Einträge liegen nur auf diesem Gerät. Geht es verloren oder löschst du die App, sind sie ohne Sicherung weg.</p>
+      <p><b>Wann:</b> einmal im Monat, direkt nach dem Monatsrückblick. Vergisst du es, steht es nach 30 Tagen unter Heute.</p><p><b>Wie:</b> „Jetzt sichern“ tippen und die Datei in die Cloud legen. iPhone: „In Dateien sichern“, dann iCloud Drive. Android: Die Datei liegt unter Downloads, lade sie von dort in Google Drive.</p><p><b>Neues Handy:</b> App installieren und die neueste Datei unten einlesen. Behalte die letzten drei Dateien.</p>`
+      : `<p style="margin-top:8px">Deine Einträge liegen in deinem Claude-Konto und sind nicht Ende-zu-Ende-verschlüsselt. Nur du kannst diese App öffnen, solange du sie nicht teilst. Claude liest sie nur, wenn du darum bittest. Wird die App gelöscht, sind auch die Einträge weg.</p>`}
+      <p>${main().backup ? `Letzte Sicherung: <b>${fmtY(main().backup)}</b>.` : "<b>Noch keine Sicherung.</b>"} Die ZIP-Datei enthält alle Einträge und ${photos().length === 1 ? "1 Foto" : `${photos().length} Fotos`}${assets?.size ? `, etwa ${num(assets.size() / 1e6 + .1)} MB` : ""}. Die Bilder öffnest du auch ohne die App.</p>
+      <div class="row">${downloads ? B("export", "", "Jetzt sichern", "go") + (isLocal() ? B("ics", "", "Erinnerungen in den Kalender") : "") : ""}</div>${isLocal() ? '<p class="hint" style="margin-top:8px">Die Kalenderdatei enthält zwei Termine: täglich 21 Uhr für den Abend, am letzten Tag des Monats für Rückblick und Sicherung.</p>' : ""}
+      <div class="gap"><label style="max-width:420px">Sicherung einlesen${pick}</label><p class="hint" style="margin:0">Einträge aus der Datei ersetzen vorhandene Einträge mit gleichem Datum. Alles andere bleibt.</p><claude-comment></claude-comment></div>`, "tint")
+    + band(`<input type="search" id="aq" value="${esc(ui.aq)}" placeholder="In allen Einträgen suchen" aria-label="Einträge durchsuchen"><div id="alist">${l.slice(0, ui.show).map(e => `<div style="padding:14px 0;border-bottom:1px solid var(--line)"><b>${e.t}</b><small>${fmtY(e.d)}</small><p class="pre" style="margin:6px 0 0">${esc(e.p)}</p>${e.img ? img(e.img, e.t, "photo small") : ""}${e.x}</div>`).join("") || "<p style='margin-top:14px'>Noch keine Einträge.</p>"}</div>${l.length > ui.show ? B("more", "", "Mehr zeigen") : ""}`);
   }
 };
 const del = k => ui.del === k ? B("del", k, "Wirklich löschen?", "warn") : B("del", k, "Löschen", "txt");
@@ -284,8 +312,87 @@ function ex() {
   return band(`<h1>${e.t}</h1><small>${e.n ? `Sitzung ${x.k + 1}${x.k < e.n ? ` von ${e.n}` : ""}, ` : ""}${fmtY(x.d)}</small><p style="font-size:19px;margin:14px 0">${e.p[Math.min(x.k, e.p.length - 1)]}</p><div class="row sp"><span class="clock" id="clock" role="timer">${pad(e.min)}:00</span>${B("clock", e.min, ui.tEnd ? "Zeit stoppen" : "Zeit starten", "go")}</div>`, "blue") + band(`<div class="gap" style="margin-top:0"><label>Dein Text<textarea id="${b}/text" data-b="${b}/text" style="min-height:300px">${esc(x.text)}</textarea></label>${I(b + "/end", "Zum Abschluss: Was nimmst du mit?")}<div class="row">${B("exok", "", "Fertig", "go")}${del(b)}</div></div>`);
 }
 
+// ---------- Rückblicke ----------
+// Schlüssel k: "W2027-01-04" Woche, "2027-01" Monat, "2027" Jahr
+const isW = k => k[0] === "W", isM = k => k.length === 7, span = k => isW(k) ? [k.slice(1), add(k.slice(1), 6)] : isM(k) ? [k + "-01", lastDay(k)] : [k + "-01-01", k + "-12-31"];
+const daysIn = k => { const [a, b] = span(k); return Object.keys(S.days).filter(d => d >= a && d <= b && filled(d)).sort(); };
+const enough = k => daysIn(k).length >= (isW(k) ? 2 : isM(k) ? 3 : 30);
+const reels = () => [...new Set(Object.keys(S.days).flatMap(d => [d.slice(0, 7), d.slice(0, 4)]))].filter(enough).sort((a, b) => b.localeCompare(a));
+const score = d => (S.days[d].mood || 3) * 10 + Math.min(9, (S.days[d].line || "").length / 10), best = (l, n) => [...l].sort((a, b) => score(b) - score(a)).slice(0, n).sort();
+const cover = m => S.days[S.months[m]?.best]?.photo || S.months[m]?.photo, photos = () => [...Object.entries(S.days), ...Object.entries(S.months)].filter(([, x]) => x.photo);
+const chosen = k => isM(k) ? S.months[k]?.best : main().years?.[k]?.best;
+const grid = (k, l) => `<div class="grid">${l.map(d => P("best", `${k}/${d}`, img(S.days[d].photo, `${fmt(d)}${S.days[d].line ? ": " + S.days[d].line : ""}`, ""), chosen(k) === d)).join("")}</div>`;
+const dayText = d => `<p>${S.days[d].line ? `<b>${esc(S.days[d].line)}</b><br>` : ""}${fmt(d, {weekday: "long", day: "numeric", month: "long"})}</p>`;
+// Welcher Rückblick ist fällig? Am letzten Abend des Monats nach „Fertig“, sonst bis zum 10. Tag danach. Das Jahr bis Ende Januar.
+function dueReel() {
+  const t = today(), seen = main().reels || {}, last = t === lastDay(t) && S.days[t]?.fin, m = t.slice(0, 7), y = t.slice(0, 4);
+  if (evening() && hour() < 4 && !S.days[eveDay()]?.fin) return;
+  return [last ? m : +t.slice(8) <= 10 && addM(m, -1), last && m.endsWith("12") ? y : m.endsWith("01") && String(y - 1)].find(k => k && k >= FIRST.slice(0, k.length) && !seen[k] && enough(k));
+}
+function slides(k) {
+  const [a, b] = span(k), ds = daysIn(k), year = k.length === 4, inR = d => d >= a && d <= b, D = d => S.days[d], out = [], name = isW(k) ? "Deine Woche" : isM(k) ? `Dein ${fmtM(k)}` : `Dein Jahr ${k}`;
+  const add1 = (html, stay, cls = "") => out.push({html, stay, cls}), list = l => `<ul>${l.map(x => `<li>${x}</li>`).join("")}</ul>`;
+  const withPic = ds.filter(d => D(d).photo), months = Array.from({length: 12}, (_, i) => `${k}-${pad(i + 1)}`);
+  const shots = year ? months.map(m => D(S.months[m]?.best)?.photo ? S.months[m].best : best(withPic.filter(d => d.startsWith(m)), 1)[0]).filter(Boolean) : best(withPic, 6);
+  const until = today() < b ? today() : b, from = firstUse() > a && firstUse() <= b ? firstUse() : a, front = shots.length && best(shots, 1)[0];
+  add1(() => `${front ? img(D(front).photo, "", "full") : ""}<div class="cap"><h1>${name}</h1><p>${ds.length} von ${diff(from, until) + 1} Tagen festgehalten</p><div class="row">${B("rnext", "", "Abspielen", "go")}${isW(k) ? "" : B("rclose", "", "Später")}</div></div>`, 1, front ? "pic" : "");
+  const n = MOODS.map((_, i) => ds.filter(d => D(d).mood === i + 1).length), top1 = n.lastIndexOf(Math.max(...n)), cell = d => `<span class="m${S.days[d]?.mood || 0}">${year ? "" : +d.slice(8)}</span>`, all = Array.from({length: diff(a, b) + 1}, (_, i) => add(a, i));
+  if (sum(n) > 1) add1(() => `<h2>Am häufigsten: ${MOODS[top1]}</h2><p>${n[top1]} von ${sum(n)} Tagen. Je heller das Feld, desto besser der Tag.</p>${year ? `<div class="year">${months.map(m => `<div><b>${fmt(m, {month: "short"})}</b>${all.filter(d => d.startsWith(m)).map(cell).join("")}</div>`).join("")}</div>` : `<div class="strip">${all.map(cell).join("")}</div>`}`);
+  shots.forEach(d => add1(() => `${img(D(d).photo, "Foto vom " + fmt(d), "full")}<div class="cap">${dayText(d)}</div>`, 0, "pic"));
+  const words = best(ds.filter(d => D(d).line && !shots.includes(d)), 4); if (words.length) add1(() => `<h2>${year ? "Mottos aus deinem Jahr" : "Was dir durch den Kopf ging"}</h2>${words.map(dayText).join("")}`);
+  const scenes = (year ? months : isM(k) ? [k] : []).flatMap(m => Object.values(S.months[m]?.hi || {}).filter(Boolean).slice(0, year ? 1 : 3)); if (scenes.length) add1(() => `<h2>Deine Szenen</h2>${list(scenes.map(esc))}`);
+  const trips = Object.values(S.trips).filter(x => x.place && x.from && x.from <= b && (x.to || x.from) >= a).sort((x, y) => x.from.localeCompare(y.from)); if (trips.length) add1(() => `<h2>${trips.length === 1 ? "Unterwegs" : `${trips.length} Reisen`}</h2>${trips.slice(0, 7).map(x => `<p><b>${esc(x.place)}</b><br>${fmt(x.from)}${x.to && x.to !== x.from ? ` bis ${fmt(x.to)}` : ""}${x.scene && trips.length < 4 ? `<br>${esc(x.scene.length > 160 ? x.scene.slice(0, 160) + " …" : x.scene)}` : ""}</p>`).join("")}${trips.length > 7 ? `<p>und ${trips.length - 7} weitere</p>` : ""}`);
+  const habits = {}, did = []; Object.entries(S.rounds).forEach(([id, r]) => id !== "draft" && r.picks.forEach(g => { if (r.plans[g].k === "H") { const c = ds.length && Object.keys(S.days).filter(d => inR(d) && d >= r.start && d <= r.end && S.days[d].h?.[g]).length; if (c) habits[r.plans[g].t] = (habits[r.plans[g].t] || 0) + c; } else steps(r.plans[g]).forEach(s => s.d && inR(s.d) && did.push(s.t)); }));
+  goals().forEach(g => (g.done || []).forEach(x => inR(x.d) && did.push(g.t))); if (Object.keys(habits).length || did.length) add1(() => `<h2>Das hast du geschafft</h2>${list([...Object.entries(habits).map(([t, c]) => `${esc(t)}: <b>${c}-mal</b>`), ...did.slice(0, 6).map(esc), ...(did.length > 6 ? [`und ${did.length - 6} weitere`] : [])])}`);
+  const thanks = Object.entries(S.weeks).filter(([w]) => inR(add(w, 3))).sort().flatMap(([, x]) => Object.values(x.grat || {}).filter(Boolean)), every = Math.ceil(thanks.length / 6); if (thanks.length) add1(() => `<h2>Dafür warst du dankbar</h2>${list(thanks.filter((_, i) => i % every === 0).map(esc))}`);
+  const pool = year ? shots : withPic, unit = year ? "Jahres" : "Monats";
+  if (!isW(k)) {
+    if (pool.length > 1) add1(() => `<h2>Welches ist dein Foto des ${unit}?</h2>${grid(k, pool)}`, 1);
+    else if (ds.length > 1) add1(() => `<h2>Welcher war dein Tag des ${unit}?</h2><div class="gap">${best(ds.filter(d => D(d).line || D(d).mood), 5).map(d => P("best", `${k}/${d}`, `${esc(D(d).line || MOODS[D(d).mood - 1])}<small style="color:inherit">${fmt(d)}</small>`, chosen(k) === d)).join("")}</div>`, 1);
+    add1(() => `<h2>${year ? "Und jetzt?" : `Das war dein ${fmt(k, {month: "long"})}`}</h2>${year ? `<div class="gap">${I(`settings/main/years.${k}.line`, `Ein Motto für ${k}`, "Rückblickend, in einem Satz")}</div>` : "<p>Nimm dir noch kurz Zeit: Was war wichtig, was änderst du?</p>"}<div class="gap">${year ? "" : B("rform", k, "Rückblick schreiben", "go")}${downloads ? B("export", "", "Sicherung speichern", year ? "go" : "") : ""}${B("rclose", "", "Fertig")}</div>`, 1);
+  } else add1(() => `<h2>Das war deine Woche</h2><div class="gap">${B("rclose", "", "Weiter zum Wochencheck", "go")}</div>`, 1);
+  return out;
+}
+let R = null;
+function play(k) { R = {k, i: 0, s: slides(k), stop: matchMedia("(prefers-reduced-motion:reduce)").matches}; drawReel(); if (!$("reel").open) $("reel").showModal(); $("reelc").querySelector(".go")?.focus(); return false; }
+function drawReel() {
+  const {i, s, stop} = R, x = s[i], act = document.activeElement?.dataset?.act;
+  $("reel").className = `${x.cls} ${stop || x.stay ? "" : "run"}`;
+  $("reelc").innerHTML = `<div class="bars" aria-hidden="true">${s.map((_, j) => `<i class="${j < i ? "on" : j === i ? "now" : ""}"></i>`).join("")}</div><div class="row sp rtop"><span>${i + 1} von ${s.length}</span>${B("rclose", "", "Schließen", "txt")}</div><div class="rb" aria-live="polite">${x.html()}</div>${i ? `<div class="row sp">${B("rprev", "", "Zurück")}${x.stay ? "" : B("rpause", "", stop ? "Weiterlaufen" : "Anhalten", "txt")}${i < s.length - 1 ? B("rnext", "", "Weiter") : ""}</div>` : ""}`;
+  $("reelc").querySelector(`[data-act="${act}"]`)?.focus({preventScroll: true});
+  return false;
+}
+const step = n => { const i = R.i + n; if (i >= 0 && i < R.s.length) { R.i = i; drawReel(); } return false; };
+
+// ---------- Sicherung ----------
+// ZIP mit daten.json und fotos/. Bleibt bis zur nächsten Änderung fertig gepackt, falls das Handy einen zweiten Tipp verlangt.
+let packed = null;
+async function pack() {
+  const all = Object.fromEntries([...new Set([...Object.keys(BASE), ...Object.keys(S.goals)])].map(k => { const {id, ...g} = G(k); return [id, g]; })), files = {}, out = []; let lost = 0;
+  for (const [d, x] of photos()) try { const f = await fetch(src(x.photo)); if (!f.ok) throw 0; files[x.photo] = `fotos/${isM(d) ? "monat-" : ""}${d}.jpg`; out.push([files[x.photo], await f.blob()]); } catch { lost++; }
+  if (lost) toast(`${lost === 1 ? "Ein Foto fehlt" : `${lost} Fotos fehlen`} in der Sicherung`);
+  return zip([["daten.json", JSON.stringify({...S, goals: all, files}, null, 1)], ...out]);
+}
+async function restore(file) {
+  const z = await file.slice(0, 2).text() === "PK" ? await unzip(file) : null, d = JSON.parse(await (z ? z["daten.json"] : file).text());
+  if (!COLS.some(c => Object.keys(d[c] || {}).length)) throw 0;
+  for (const x of [...Object.values(d.days || {}), ...Object.values(d.months || {})]) if (x.photo && assets) {
+    const b = z ? z[d.files?.[x.photo]] : d.photos?.[x.photo] && await (await fetch(d.photos[x.photo])).blob(); if (!b) continue;
+    const pic = b.slice(0, b.size, "image/jpeg"); x.photo = (await (isLocal() ? assets.upload(pic, x.photo) : assets.upload(pic))).id;
+  }
+  return COLS.flatMap(c => Object.entries(d[c] || {}).map(([id, v]) => { S[c][id] = v; save(c, id); })).length;
+}
+function calendar() {
+  const from = (active()?.start > today() ? active().start : nextStart()).replaceAll("-", ""), ev = (id, start, rule, text) => ["BEGIN:VEVENT", `UID:${id}@runde`, "DTSTAMP:20270101T000000Z", `DTSTART:${start}`, "DURATION:PT5M", `RRULE:${rule}`, `SUMMARY:${text}`, `URL:${location.href.split("#")[0]}`, "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${text}`, "TRIGGER:PT0S", "END:VALARM", "END:VEVENT"];
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Runde//DE", ...ev("abend", from + "T210000", "FREQ=DAILY", "Runde: Wie war dein Tag?"), ...ev("monat", lastDay(nextStart()).replaceAll("-", "") + "T211500", "FREQ=MONTHLY;BYMONTHDAY=-1", "Runde: Monatsrückblick ansehen und sichern"), "END:VCALENDAR", ""].join("\r\n");
+}
+async function shrink(file) {
+  const i = await createImageBitmap(file, {imageOrientation: "from-image"}), f = Math.min(1, 1280 / Math.max(i.width, i.height)), c = Object.assign(document.createElement("canvas"), {width: Math.round(i.width * f), height: Math.round(i.height * f)});
+  c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); return new Promise(r => c.toBlob(r, "image/jpeg", .8));
+}
+
 // ---------- Aktionen ----------
-const draft = () => S.rounds.draft ??= {step: 0, len: "Q", start: today(), areas: {}, picks: [], plans: {}}, sd = () => save("rounds", "draft");
+const draft = () => S.rounds.draft ??= {step: 0, len: "Q", start: nextStart(), areas: {}, picks: [], plans: {}}, sd = () => save("rounds", "draft");
 const makePlan = g => ({t: g.t, k: g.k, c: g.c || "", why: "", cue: "", obs: "", alt: "", n: +g.n || 3, steps: g.k === "H" ? {} : Object.fromEntries((g.s || (g.k === "X" ? TRIP_STEPS : ["", "", ""])).map((t, i) => [i, {t}]))});
 const uid = p => p + Date.now().toString(36);
 const A = {
@@ -293,7 +400,9 @@ const A = {
   day: x => ui.day = add(ui.day, +x), max: x => ui.max = +x, min: x => ui.min = +x, long: x => { ui.long = x; ui.to = `days/${x}/text`; }, goto: x => ui.to = x, fold: () => { ui.open = null; },
   joy: () => { ui.open = "woche"; ui.v = "heute"; ui.to = "settings/main/joy.t"; },
   skip: x => { const m = main(); m.skip = {d: today(), k: {...(m.skip?.d === today() ? m.skip.k : {}), [x]: 1}}; save("settings", "main"); toast("Für heute ausgeblendet", () => { m.skip.k = {...m.skip.k, [x]: 0}; save("settings", "main"); }); }, kind: x => { ui.kind = x; ui.q = ""; }, more: () => ui.show += 40,
-  mood: x => { const d = doc("days", ui.day); d.mood = d.mood === +x ? null : +x; save("days", ui.day); },
+  mood: x => { const [k, n] = x.split("/"), d = doc("days", k); d.mood = d.mood === +n ? null : +n; save("days", k); },
+  fin: x => { const d = doc("days", x); d.fin = d.fin ? null : 1; save("days", x); top(); }, next: x => { const d = doc("days", x); d.nextd = today(); save("days", x); toast(`Erledigt: ${d.next}`, () => { d.nextd = null; save("days", x); }); },
+  shotdel: async x => { const d = doc("days", x), id = d.photo; d.photo = null; save("days", x); await assets.delete(id).catch(() => {}); },
   tick: x => { const [d, id] = x.split("/"), o = doc("days", d); o.h ??= {}; o.h[id] ? delete o.h[id] : o.h[id] = 1; save("days", d); },
   step: x => { const [r, id, i] = x.split("/"), s = S.rounds[r].plans[id].steps[i]; s.d = s.d ? null : today(); save("rounds", r); },
   plan: x => { ui.g = x; view("plan"); },
@@ -304,7 +413,7 @@ const A = {
   edit: x => { ui.g = x; ui.back = ui.v; view("edit"); }, new: () => newGoal("ziele"), wnew: () => newGoal("wizard"),
   editok: () => { const g = G(ui.g); if (!g.t) drop("goals", ui.g); view(ui.back === "wizard" ? "wizard" : ui.back || "ziele"); },
   open: x => { if (EX[x]) A.ex(x); else if (x === "runde") view(active() ? "close" : "wizard"); else A.sub(x); },
-  sub: x => { ui.sub = x; view("journal"); }, week: x => { ui.wk = x; ui.open = "woche"; ui.to = "fold"; }, month: x => { ui.mo = x; ui.open = "monat"; ui.to = "fold"; },
+  sub: x => { ui.sub = x; view("journal"); }, week: x => { ui.wk = x; ui.open = "woche"; ui.to = "fold"; }, month: x => { ui.v = "heute"; ui.mo = x; ui.open = "monat"; ui.to = "fold"; },
   wk: x => ui.wk = add(ui.wk || openWeek(), 7 * x), mo: x => ui.mo = addM(ui.mo || dueMonth(), +x),
   contact: x => { doc("people", x).last = today(); save("people", x); toast("Notiert"); },
   weekdone: x => { const w = doc("weeks", x); w.done = w.done ? null : today(); save("weeks", x); if (w.done && ui.v === "heute") { ui.open = null; top(); } if (w.done) toast("Wochencheck gemacht. Der Abschnitt auf deiner Bahn ist gelb."); },
@@ -321,11 +430,15 @@ const A = {
   opentext: x => { ui.tx = x; ui.tEnd = null; view("ex"); }, exok: () => { ui.tEnd = null; if (!S.texts[ui.tx].text) drop("texts", ui.tx); A.sub("schreiben"); },
   clock: x => ui.tEnd = ui.tEnd ? null : Date.now() + x * 6e4,
   export: async () => {
-    const photos = {}, read = b => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(b); });
-    for (const {photo} of Object.values(S.months)) if (photo) try { photos[photo] = await read(await (await fetch(src(photo))).blob()); } catch { toast("Ein Bild fehlt in der Sicherung"); }
-    const all = Object.fromEntries([...new Set([...Object.keys(BASE), ...Object.keys(S.goals)])].map(k => { const {id, ...g} = G(k); return [id, g]; }));
-    try { await downloads.save({filename: `runde-2027-sicherung-${today()}.json`, data: JSON.stringify({...S, goals: all, photos}, null, 1)}); main().backup = today(); save("settings", "main"); } catch (e) { if (e.code !== "declined") toast("Sicherung hat nicht geklappt"); }
+    if (!packed) { toast("Sicherung wird gepackt"); packed = await pack(); }
+    try { await downloads.save({filename: `runde-2027-sicherung-${today()}.zip`, data: packed}); main().backup = today(); save("settings", "main"); toast("Gesichert. Leg die Datei in die Cloud."); }
+    catch (e) { toast(e.code === "declined" ? "Nicht gesichert" : e.code === "NotAllowedError" ? "Fertig gepackt. Tippe noch einmal auf Sichern." : "Sicherung hat nicht geklappt"); }
+    if ($("reel").open) return false;
   },
+  ics: async () => { try { await downloads.save({filename: "runde-erinnerungen.ics", data: calendar()}); } catch (e) { if (e.code !== "declined") toast("Die Kalenderdatei ließ sich nicht speichern"); } },
+  reel: play, rnext: () => step(1), rprev: () => step(-1), rclose: () => { $("reel").close(); return false; }, rpause: () => { R.stop = !R.stop; return drawReel(); },
+  rform: k => { $("reel").close(); A.month(k); },
+  best: x => { const [k, d] = x.split("/"), v = chosen(k) === d ? null : d; if (isM(k)) { doc("months", k).best = v; save("months", k); } else { const m = main(); m.years = {...m.years, [k]: {...m.years?.[k], best: v}}; save("settings", "main"); } if ($("reel").open) return drawReel(); },
   fill: x => { const i = x.indexOf("="); put(x.slice(0, i), x.slice(i + 1)); }, addstep: p => { const s = get(p + ".steps") || {}; put(`${p}.steps.${Math.max(-1, ...Object.keys(s).map(Number)) + 1}`, {t: ""}); },
   len: x => { draft().len = x; sd(); }, warea: x => { const d = draft(); d.areas[x] = !d.areas[x]; sd(); },
   wpick: x => { const d = draft(), i = d.picks.indexOf(x); if (i >= 0) d.picks.splice(i, 1); else if (d.picks.length === 2) return toast("Zwei sind das Maximum. Nimm erst eines heraus."); else d.picks.push(x); sd(); },
@@ -343,7 +456,7 @@ const A = {
     r.closed = today(); save("rounds", id);
     r.picks.filter(p => r.res[p] === "ja" && r.plans[p].k !== "H").forEach(p => { doc("goals", p).done = [...(G(p).done || []), {d: today(), note: r.learn?.[p] || ""}]; save("goals", p); });
     const keep = r.picks.filter(p => r.res[p] === "weiter"), rest = p => ({...clone(p), steps: Object.fromEntries(steps(p).filter(s => !s.d).map((s, i) => [i, {t: s.t}]))});
-    S.rounds.draft = {step: 0, len: r.len, start: today(), areas: {}, picks: keep, plans: Object.fromEntries(keep.map(p => [p, rest(r.plans[p])]))}; sd(); view("wizard");
+    S.rounds.draft = {step: 0, len: r.len, start: nextStart(), areas: {}, picks: keep, plans: Object.fromEntries(keep.map(p => [p, rest(r.plans[p])]))}; sd(); view("wizard");
   }
 };
 function newGoal(back) { const id = uid("own"); S.goals[id] = {own: 1, a: ui.area || "sport", k: back === "wizard" ? "P" : "M", t: "", c: "", n: 3, h: 2, o: 1, star: back === "wizard" ? 1 : 0}; ui.g = id; ui.back = back; view("edit"); }
@@ -356,11 +469,11 @@ function autoTip() {
   const m = S.settings.main || {}, seen = m.seen || {}, d = S.rounds.draft, wiz = ui.v === "wizard", r = active();
   const plan = wiz && d?.step > 2 && d.plans[d.picks[d.step - 3]];
   const want = wiz ? (d?.step === 2 ? ["zwei"] : plan ? (d.step === 3 ? ["woop"] : ["warum"]) : [])
-    : ui.v === "heute" && r ? [r.picks.some(id => r.plans[id].k === "H" && habit(r, id).used) ? "reserve" : "", r.picks.includes("sport1") ? "lauf" : "", "klein"]
+    : ui.v === "heute" && evening() ? ["foto", "morgen", "klein"] : ui.v === "heute" && r ? [r.picks.some(id => r.plans[id].k === "H" && habit(r, id).used) ? "reserve" : "", r.picks.includes("sport1") ? "lauf" : "", "klein"]
     : ui.v === "journal" ? {woche: ["dank", "messen", "freude"], monat: ["leben"], schreiben: ["abstand"], menschen: ["menschen"]}[ui.sub] || [] : ui.v === "edit" ? ["hin"] : [];
   const id = want.find(x => x && !seen[x]); if (id && (wiz || m.tipDay !== today()) && !$("tip").open) showTip(id);
 }
-let toastT; function toast(t, undo) { $("toast").innerHTML = `<span>${esc(t)}</span>${undo ? "<button>Rückgängig</button>" : ""}`; $("toast").hidden = false; if (undo) $("toast").querySelector("button").onclick = () => { undo(); $("toast").hidden = true; render(); }; clearTimeout(toastT); toastT = setTimeout(() => $("toast").hidden = true, undo ? 7000 : 4500); }
+let toastT; function toast(t, undo) { ($("reel").open ? $("reel") : document.body).append($("toast")); $("toast").innerHTML = `<span>${esc(t)}</span>${undo ? "<button>Rückgängig</button>" : ""}`; $("toast").hidden = false; if (undo) $("toast").querySelector("button").onclick = () => { undo(); $("toast").hidden = true; render(); }; clearTimeout(toastT); toastT = setTimeout(() => $("toast").hidden = true, undo ? 7000 : 4500); }
 
 // ---------- Zeichnen ----------
 let shown = "";
@@ -373,45 +486,48 @@ function render() {
   if (key) $("app").querySelector(key)?.focus({preventScroll: true});
   if (ui.to) { const e = $(ui.to); e?.scrollIntoView({block: e.id === "fold" || e.id === "tag" ? "start" : "center"}); if (e?.dataset.b) e.focus({preventScroll: true}); ui.to = ui.scroll = null; }
   if (ui.scroll === 0) { scrollTo(0, 0); ui.scroll = null; }
-  shown = today(); autoTip();
+  shown = today(); const k = ui.v === "heute" && !ui.open && main().reelDay !== today() && !$("tip").open && !$("reel").open && dueReel(); if (k) play(k); else if (!$("reel").open) autoTip();
 }
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "file";
 let late = false; const refresh = () => { if (typing()) late = true; else render(); };
 
 // ---------- Ereignisse ----------
-document.addEventListener("click", async e => { const b = e.target.closest("#app [data-act]"); if (!b) return; const {act, x} = b.dataset; if (act !== "del") ui.del = null; if (await A[act](x) !== false) render(); });
+document.addEventListener("click", async e => { const b = e.target.closest("#app [data-act], #reel [data-act]"); if (!b) return; const {act, x} = b.dataset; if (act !== "del") ui.del = null; if (await A[act](x) !== false) render(); flushAll(); });
 document.addEventListener("input", e => { const t = e.target; if (t.dataset.b && !t.dataset.r) put(t.dataset.b, t.value); else if (t.id === "q" || t.id === "aq") { ui[t.id] = t.value; const id = t.id === "q" ? "glist" : "alist", box = document.createElement("div"); box.innerHTML = V[ui.v](); $(id).innerHTML = box.querySelector("#" + id).innerHTML; } });
 document.addEventListener("change", async e => {
   const t = e.target;
   if (t.dataset.r) { put(t.dataset.b, t.value); render(); }
   else if (t.id === "area") { ui.area = t.value; render(); }
-  else if (t.id === "wstart") { draft().start = t.value >= today() ? t.value : today(); sd(); render(); }
+  else if (t.id === "wstart") { draft().start = t.value >= nextStart() ? t.value : nextStart(); sd(); render(); }
   else if (t.id === "imp" && t.files[0]) {
-    try {
-      const d = JSON.parse(await t.files[0].text()), n = COLS.flatMap(c => Object.entries(d[c] || {}).map(([id, v]) => { S[c][id] = v; save(c, id); })).length; if (!n) throw 0;
-      for (const [m, x] of Object.entries(d.months || {})) if (x.photo && d.photos?.[x.photo] && assets) { S.months[m].photo = (await assets.upload(await (await fetch(d.photos[x.photo])).blob())).id; save("months", m); }
-      toast(`${n} Einträge übernommen`); view(active() ? "heute" : "wizard");
-    } catch { toast("Diese Datei enthält keine Daten aus dieser App"); } render();
+    try { toast("Datei wird eingelesen"); toast(`${await restore(t.files[0])} Einträge übernommen`); view(active() ? "heute" : "wizard"); } catch { toast("Diese Datei enthält keine Daten aus dieser App"); } render();
   }
-  else if (t.id === "photo" && t.files[0]) {
-    const m = ui.mo || dueMonth(); toast("Bild wird gespeichert");
-    try { const i = await createImageBitmap(t.files[0]), f = Math.min(1, 1600 / Math.max(i.width, i.height)), c = Object.assign(document.createElement("canvas"), {width: i.width * f, height: i.height * f}); c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); const up = await assets.upload(await new Promise(r => c.toBlob(r, "image/jpeg", .85))); doc("months", m).photo = up.id; save("months", m); toast("Bild gespeichert"); }
-    catch { toast("Das Bild ließ sich nicht speichern. Versuch es mit einem JPEG."); } render();
+  else if ((t.id === "photo" || t.dataset.shot) && t.files[0]) {
+    const [c, id] = t.dataset.shot ? ["days", t.dataset.shot] : ["months", ui.mo || dueMonth()]; toast("Foto wird gespeichert");
+    try { const up = await assets.upload(await shrink(t.files[0])), d = doc(c, id); d.photo = up.id; if (c === "months") d.best = null; save(c, id); toast("Foto gespeichert"); }
+    catch { toast("Das Foto ließ sich nicht speichern. Versuch es mit einem JPEG."); } render();
   }
 });
 document.addEventListener("focusout", () => setTimeout(() => { if (late && !typing()) { late = false; render(); } }, 150));
 $("tipx").onclick = () => $("tip").close(); $("tip").onclick = e => { if (e.target === $("tip")) $("tip").close(); };
-$("tip").addEventListener("close", () => { const m = main(); m.seen = {...m.seen, [$("tip").dataset.id]: 1}; m.tipDay = today(); save("settings", "main"); });
+$("tip").addEventListener("close", () => { const m = main(); m.seen = {...m.seen, [$("tip").dataset.id]: 1}; m.tipDay = today(); save("settings", "main"); flushAll(); });
+// Gesehen ist ein Rückblick erst, wenn die Auswahl erreicht wurde. Sonst kommt er am nächsten Tag wieder.
+$("reel").addEventListener("close", () => { document.body.append($("toast")); if (!isW(R.k)) { const m = main(); if (R.i >= R.s.length - 2) m.reels = {...m.reels, [R.k]: 1}; m.reelDay = today(); save("settings", "main"); flushAll(); } render(); });
+$("reel").addEventListener("animationend", e => e.animationName === "fill" && step(1));
+$("reel").addEventListener("keydown", e => { if (e.target.tagName !== "INPUT" && /^Arrow(Left|Right)$/.test(e.key) && R.i) step(e.key === "ArrowRight" ? 1 : -1); });
+$("reel").addEventListener("click", e => { if (R.i && !R.s[R.i].stay && e.target.closest(".rb") && !e.target.closest("button")) step(e.clientX < innerWidth / 3 ? -1 : 1); });
 const route = () => { const h = location.hash.slice(1); if (loaded && TABS.includes(h)) { ui.v = h; ui.open = null; top(); render(); } };
 addEventListener("hashchange", route);
-document.addEventListener("visibilitychange", () => { if (document.hidden) [...dirty].forEach(flush); else if (loaded) refresh(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushAll(); else if (loaded) refresh(); });
 setInterval(() => {
   if (ui.tEnd && $("clock")) { const s = Math.max(0, Math.round((ui.tEnd - Date.now()) / 1000)); $("clock").textContent = `${pad(Math.floor(s / 60))}:${pad(s % 60)}`; if (!s) { ui.tEnd = null; toast("Die Zeit ist um. Schreib noch einen Satz zum Abschluss."); } }
   if (loaded && shown !== today()) { if (ui.day === shown) ui.day = today(); refresh(); }
 }, 1000);
 
 // ---------- Start ----------
-function start() { loaded = true; if (!["edit", "plan", "ex", "close"].includes(ui.v)) { const h = location.hash.slice(1); if (TABS.includes(h)) ui.v = h; if (!active() && !ui.later && !h) ui.v = "wizard"; } if (!V[ui.v]) ui.v = "heute"; if (isLocal() && !goals().length && !active()) ui.v = "neu"; render(); }
+function start() { loaded = true; // Auswahl und Runden aus der Probezeit beginnen am 1. Januar
+  Object.entries(S.rounds).forEach(([id, r]) => { if (id === "draft" ? r.start < nextStart() : !r.closed && r.start < FIRST && today() <= FIRST) { r.start = nextStart(); save("rounds", id); } });
+  if (!["edit", "plan", "ex", "close"].includes(ui.v)) { const h = location.hash.slice(1); if (TABS.includes(h)) ui.v = h; if (!active() && !ui.later && !h) ui.v = "wizard"; } if (!V[ui.v]) ui.v = "heute"; if (isLocal() && !goals().length && !active()) ui.v = "neu"; render(); }
 async function connect() {
   const local = () => { db = null; foot("Speichern ist hier nicht verfügbar. Deine Eingaben gehen beim Schließen verloren."); if (!loaded) start(); };
   if (!window.claude?.use) return local();
